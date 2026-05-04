@@ -1,0 +1,12 @@
+services:
+  mcp:
+    build: .
+    volumes:
+      - C:\mind:/vault
+    env_file:
+      - .env
+    environment:
+      VAULT_PATH: /vault
+    ports:
+      - "3000:3000"
+    restart: unless-stopped
