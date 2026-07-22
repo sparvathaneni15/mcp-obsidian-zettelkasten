@@ -50,19 +50,21 @@ Expected output: `MCP server listening on port 3000`
 
 ---
 
-## 3. Set up Tailscale for remote access
+## 3. Set up Tailscale Funnel for remote access
 
 ### 3a. Install Tailscale on the desktop
 
 Download from <https://tailscale.com/download> and log in.
 
-### 3b. Install Tailscale on your phone
+### 3b. Expose the server over HTTPS
 
-Available on the App Store and Google Play. Log in with the same account.
+```
+tailscale funnel --bg 3000
+```
 
-### 3c. Find the desktop's Tailscale IP
+`--bg` persists the config across reboots. Verify with `tailscale funnel status` — it should show `/ proxy http://127.0.0.1:3000`. Note the public URL (`https://<machine>.<tailnet>.ts.net`).
 
-In the Tailscale menu tray → "This device" → note the `100.x.x.x` IP.
+The phone does not need Tailscale installed — Funnel exposes the URL to the public internet, gated by the API key.
 
 ---
 
@@ -71,7 +73,7 @@ In the Tailscale menu tray → "This device" → note the `100.x.x.x` IP.
 In the Claude app:
 
 1. Settings → MCP Servers → Add server
-2. URL: `http://100.x.x.x:3000/mcp` (use your Tailscale IP)
+2. URL: `https://<machine>.<tailnet>.ts.net/mcp`
 3. Auth header: `Authorization: Bearer <your MCP_API_KEY>`
 
 ---

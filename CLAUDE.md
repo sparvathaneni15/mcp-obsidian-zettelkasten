@@ -23,7 +23,9 @@ Dual-transport MCP server. Both transports share the same tool registry (`src/to
 | Transport | Entry point | Used by |
 |---|---|---|
 | stdio | `src/index.ts` | Claude Desktop (spawns as subprocess) |
-| Streamable HTTP | `src/server.ts` | Claude mobile via Tailscale |
+| Streamable HTTP | `src/server.ts` | Claude mobile via Tailscale Funnel |
+
+The HTTP transport is **stateless**: every POST to `/mcp` creates a fresh `McpServer` + transport pair that is torn down when the response closes. There is no session store, so container restarts are invisible to clients. GET/DELETE on `/mcp` return 405.
 
 ### Layer structure
 
@@ -86,14 +88,16 @@ Add to `%APPDATA%\Claude\claude_desktop_config.json`:
 
 Run `npm run build` first. Restart Claude Desktop after editing the config.
 
-### Claude mobile (HTTP via Tailscale)
+### Claude mobile (HTTP via Tailscale Funnel)
 
-1. Install Tailscale on both the desktop and phone.
+1. Install Tailscale on the desktop and log in.
 2. Start the Docker container: `docker compose up -d --build`
-3. Find the desktop's Tailscale IP (e.g. `100.x.x.x`).
+3. Expose the server over public HTTPS: `tailscale funnel --bg 3000` (`--bg` persists across reboots; verify with `tailscale funnel status` — it must proxy to port 3000).
 4. In the Claude mobile app, add a remote MCP server:
-   - URL: `http://100.x.x.x:3000/mcp`
+   - URL: `https://<machine>.<tailnet>.ts.net/mcp`
    - Auth header: `Authorization: Bearer <your MCP_API_KEY>`
+
+The phone does not need Tailscale — Funnel exposes the URL to the public internet, gated only by the API key.
 
 ## Tools reference
 

@@ -2,7 +2,6 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import { registerAllTools } from './tools/index.js';
 import express, { type Request, type Response } from 'express';
-import { randomUUID } from 'crypto';
 
 const API_KEY = process.env.MCP_API_KEY;
 const PORT = parseInt(process.env.PORT ?? '3000', 10);
@@ -21,6 +20,14 @@ function createServer(): McpServer {
 const app = express();
 app.use(express.json());
 
+// Minimal request log so failures are attributable to a layer
+app.use((req: Request, res: Response, next) => {
+  res.on('finish', () => {
+    console.log(`${new Date().toISOString()} ${req.method} ${req.path} ${res.statusCode}`);
+  });
+  next();
+});
+
 // Verify bearer token or query param key on all /mcp requests
 app.use('/mcp', (req: Request, res: Response, next) => {
   const auth = req.headers.authorization;
@@ -32,57 +39,53 @@ app.use('/mcp', (req: Request, res: Response, next) => {
   res.status(401).json({ error: 'Unauthorized' });
 });
 
-// Session store: sessionId → transport
-const sessions = new Map<string, StreamableHTTPServerTransport>();
-
+// Stateless: every POST gets a fresh server + transport, torn down when the
+// response closes. No session state survives a request, so container restarts
+// are invisible to clients.
 app.post('/mcp', async (req: Request, res: Response) => {
-  const sessionId = req.headers['mcp-session-id'] as string | undefined;
-
-  if (sessionId && sessions.has(sessionId)) {
-    const transport = sessions.get(sessionId)!;
-    await transport.handleRequest(req, res, req.body);
-    return;
-  }
-
-  // New session
+  const server = createServer();
   const transport = new StreamableHTTPServerTransport({
-    sessionIdGenerator: () => randomUUID(),
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
   });
 
-  const server = createServer();
-  await server.connect(transport);
+  res.on('close', () => {
+    transport.close();
+    server.close();
+  });
 
-  transport.onclose = () => {
-    if (transport.sessionId) sessions.delete(transport.sessionId);
-  };
-
-  await transport.handleRequest(req, res, req.body);
-
-  if (transport.sessionId) {
-    sessions.set(transport.sessionId, transport);
+  try {
+    await server.connect(transport);
+    await transport.handleRequest(req, res, req.body);
+  } catch (err) {
+    console.error('Error handling MCP request:', err);
+    if (!res.headersSent) {
+      res.status(500).json({
+        jsonrpc: '2.0',
+        error: { code: -32603, message: 'Internal server error' },
+        id: null,
+      });
+    }
   }
 });
 
-app.get('/mcp', async (req: Request, res: Response) => {
-  const sessionId = req.headers['mcp-session-id'] as string | undefined;
-  if (!sessionId || !sessions.has(sessionId)) {
-    res.status(400).json({ error: 'Invalid or missing session ID' });
-    return;
-  }
-  await sessions.get(sessionId)!.handleRequest(req, res);
-});
-
-app.delete('/mcp', async (req: Request, res: Response) => {
-  const sessionId = req.headers['mcp-session-id'] as string | undefined;
-  if (!sessionId || !sessions.has(sessionId)) {
-    res.status(400).json({ error: 'Invalid or missing session ID' });
-    return;
-  }
-  await sessions.get(sessionId)!.handleRequest(req, res);
-});
+// Stateless transport has no server-initiated streams or sessions to resume/end
+const methodNotAllowed = (_req: Request, res: Response) => {
+  res.status(405).json({
+    jsonrpc: '2.0',
+    error: { code: -32000, message: 'Method not allowed' },
+    id: null,
+  });
+};
+app.get('/mcp', methodNotAllowed);
+app.delete('/mcp', methodNotAllowed);
 
 app.get('/health', (_req: Request, res: Response) => {
   res.json({ status: 'ok' });
+});
+
+process.on('unhandledRejection', (reason) => {
+  console.error('Unhandled rejection:', reason);
 });
 
 app.listen(PORT, () => {
